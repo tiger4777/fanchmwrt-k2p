@@ -95,9 +95,14 @@ jobs:
           tag_name: k2p-32m-${{ env.COMPILE_DATE }}
           name: K2P 32M ${{ env.COMPILE_DATE }}
           body: |
-            FanchmWrt K2P 32MB 闪存版
-            - 布局：斐讯 0xA0000
-            - 刷机：Breed 选择「斐讯分区」，恢复出厂选 openwrt
+            FanchmWrt K2P 32MB 闪存版（编译日期 ${{ env.COMPILE_DATE }}）
+            
+            源码仓库（GPL-2.0，重新发布请注明）：https://github.com/fanchmwrt/fanchmwrt
+            
+            刷机说明：
+            - Breed 闪存布局选择「斐讯 0xA0000」
+            - 恢复出厂设置选择 openwrt
+            - 刷机前务必备份 EEPROM 无线校准数据
           files: |
             source/bin/targets/ramips/mt7621/*.bin
         env:
