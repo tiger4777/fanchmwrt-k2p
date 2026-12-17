@@ -1,0 +1,104 @@
+name: Build K2P 32M
+
+on:
+  workflow_dispatch:          # 手动触发
+  # schedule:                # 如需定时编译可解开
+  #   - cron: '0 2 * * 5'
+
+env:
+  REPO: https://github.com/fanchmwrt/fanchmwrt
+  BRANCH: fanchmwrt-25.12.2
+  CONFIG_BUILD: k2p.config    # 编译配置文件（在仓库根目录放这个文件）
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: 初始化环境
+        run: |
+          sudo apt update
+          sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache cmake cpio curl device-tree-compiler fastjar flex gawk gettext gcc-multilib g++-multilib \
+            git gnutls-dev gperf haveged help2man intltool libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libncurses5-dev libncursesw5-dev libreadline-dev libssl-dev libtool lrzsz mkisofs msmtp \
+            nano openssl p7zip p7zip-full patch pkgconf python3 python3-pyelftools python3-setuptools \
+            rsync scons squashfs-tools subversion swig texinfo unzip vim wget xmlto xxd zlib1g-dev
+
+      - name: 克隆源码
+        run: git clone --depth 1 -b $BRANCH $REPO source
+
+      - name: 应用 32M 补丁
+        working-directory: source
+        run: |
+          sed -i '/spi-max-frequency/a\\t\tbroken-flash-reset;' \
+            target/linux/ramips/dts/mt7621_phicomm_k2p.dts
+          sed -i 's/<0xa0000 0xf60000>/<0xa0000 0x1fb0000>/g' \
+            target/linux/ramips/dts/mt7621_phicomm_k2p.dts
+          sed -i 's/15744k/32448k/g' \
+            target/linux/ramips/image/mt7621.mk
+          grep -n "broken-flash-reset\|0x1fb0000\|32448k" \
+            target/linux/ramips/dts/mt7621_phicomm_k2p.dts \
+            target/linux/ramips/image/mt7621.mk
+
+      - name: 更新并安装 feeds
+        working-directory: source
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: 生成配置（K2P 基础配置）
+        working-directory: source
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_ramips=y
+          CONFIG_TARGET_ramips_mt7621=y
+          CONFIG_TARGET_ramips_mt7621_DEVICE_phicomm_k2p=y
+          CONFIG_TARGET_ROOTFS_SQUASHFS=y
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-compat=y
+          CONFIG_PACKAGE_openssh-sftp-server=y
+          EOF
+          make defconfig
+
+      # 如果你仓库根目录有自定义的 k2p.config，会覆盖上面的基础配置
+      - name: 使用自定义配置（可选）
+        working-directory: source
+        run: |
+          if [ -f "$CONFIG_BUILD" ]; then
+            cp "$CONFIG_BUILD" .config
+            make defconfig
+          else
+            echo "未找到自定义配置，使用默认 K2P 配置"
+          fi
+
+      - name: 编译
+        working-directory: source
+        run: |
+          make -j$(nproc) || make -j1 V=s
+          echo "COMPILE_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
+
+      - name: 上传固件到 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fanchmwrt-k2p-32m
+          path: |
+            source/bin/targets/ramips/mt7621/*.bin
+            source/bin/targets/ramips/mt7621/sha256sums
+
+      - name: 发布到 Release
+        uses: softprops/action-gh-release@v2
+        if: success()
+        with:
+          tag_name: k2p-32m-${{ env.COMPILE_DATE }}
+          name: K2P 32M ${{ env.COMPILE_DATE }}
+          body: |
+            FanchmWrt K2P 32MB 闪存版
+            - 布局：斐讯 0xA0000
+            - 刷机：Breed 选择「斐讯分区」，恢复出厂选 openwrt
+          files: |
+            source/bin/targets/ramips/mt7621/*.bin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
